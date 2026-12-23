@@ -42,7 +42,7 @@ export function Header({
           <div className="w-7 h-7 rounded-lg bg-[#141517] text-white flex items-center justify-center">
             <Layers className="w-3.5 h-3.5" />
           </div>
-          <span className="font-semibold tracking-tight text-[14.5px]">Backdrop</span>
+          <span className="font-semibold tracking-tight text-[14.5px]">removebg</span>
         </button>
 
         <div className="h-4 w-px bg-black/10" />

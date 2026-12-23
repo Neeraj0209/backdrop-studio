@@ -1,4 +1,4 @@
-# Backdrop Studio
+# removebg
 
 A simple, privacy-first image background remover and background changer that runs 100% locally in your browser — no backend or API keys required.
 

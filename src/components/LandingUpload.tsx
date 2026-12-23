@@ -35,7 +35,7 @@ export function LandingUpload({ onSelectFile, onSelectSample }: LandingUploadPro
           <div className="w-8 h-8 rounded-lg bg-[#141517] text-white flex items-center justify-center">
             <Layers className="w-4 h-4" />
           </div>
-          <span className="font-semibold tracking-tight text-[15px]">Backdrop</span>
+          <span className="font-semibold tracking-tight text-[15px]">removebg</span>
         </div>
 
         <span className="text-[12.5px] text-[#5B5D64] flex items-center gap-1.5">

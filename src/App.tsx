@@ -53,7 +53,7 @@ const DEFAULT_BG: BackgroundSettings = {
 
 export function App() {
   const [sourceUrl, setSourceUrl] = useState<string | null>(null)
-  const [sourceName, setSourceName] = useState<string>('backdrop-edit')
+  const [sourceName, setSourceName] = useState<string>('removebg-edit')
   const [originalImg, setOriginalImg] = useState<HTMLImageElement | null>(null)
   const [rawCutoutCanvas, setRawCutoutCanvas] = useState<HTMLCanvasElement | null>(null)
   const [cutoutCanvas, setCutoutCanvas] = useState<HTMLCanvasElement | null>(null)
@@ -165,7 +165,7 @@ export function App() {
   const handleSelectFile = useCallback(
     (file: File) => {
       if (!file.type.startsWith('image/')) return
-      const cleanName = file.name.replace(/\.[^/.]+$/, '') || 'backdrop-edit'
+      const cleanName = file.name.replace(/\.[^/.]+$/, '') || 'removebg-edit'
       const objUrl = URL.createObjectURL(file)
       openImageUrl(objUrl, cleanName, true)
     },
