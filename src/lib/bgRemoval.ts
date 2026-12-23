@@ -9,7 +9,7 @@ let preloadPromise: Promise<void> | null = null
  * Warm up the lightweight quantized model in the background while the user
  * picks a photo, so the first removal starts almost immediately.
  */
-export function warmAiModel(model: AiModelQuality = 'isnet_quint8') {
+export function warmAiModel(model: AiModelQuality = 'isnet_fp16') {
   if (preloadPromise) return
   preloadPromise = preload({
     model,
@@ -110,7 +110,7 @@ export async function runAiBackgroundRemoval(
     onProgress?: (progress: number, message: string) => void
   } = {}
 ): Promise<HTMLCanvasElement> {
-  const { model = 'isnet_quint8', onProgress } = options
+  const { model = 'isnet_fp16', onProgress } = options
 
   onProgress?.(6, 'Preparing photo…')
   const rawBlob = await sourceToBlob(source)
@@ -128,7 +128,7 @@ export async function runAiBackgroundRemoval(
       if (!onProgress) return
       const ratio = total > 0 ? Math.min(1, Math.max(0, current / total)) : 0
       if (key.startsWith('fetch:')) {
-        onProgress(8 + Math.round(ratio * 48), `Loading fast AI model… ${Math.round(ratio * 100)}%`)
+        onProgress(8 + Math.round(ratio * 48), `Loading AI model… ${Math.round(ratio * 100)}%`)
       } else if (key.startsWith('compute:inference')) {
         onProgress(56 + Math.round(ratio * 36), 'Removing background…')
       } else {

@@ -25,6 +25,9 @@ interface CanvasStageProps {
   onToolChange: (t: ActiveTool) => void
   brushSize: number
   onBrushSizeChange: (v: number) => void
+  wandTolerance: number
+  onWandToleranceChange: (v: number) => void
+  onWandClick: (imgX: number, imgY: number) => void
   canUndo: boolean
   onUndo: () => void
   compareMode: boolean
@@ -50,6 +53,9 @@ export function CanvasStage({
   onToolChange,
   brushSize,
   onBrushSizeChange,
+  wandTolerance,
+  onWandToleranceChange,
+  onWandClick,
   canUndo,
   onUndo,
   compareMode,
@@ -257,6 +263,10 @@ export function CanvasStage({
         lastImgX: 0,
         lastImgY: 0,
       }
+    } else if (tool === 'wand') {
+      const pt = clientToSubjectCoords(e.clientX, e.clientY)
+      if (!pt) return
+      onWandClick(pt.x, pt.y)
     } else {
       const pt = clientToSubjectCoords(e.clientX, e.clientY)
       if (!pt) return
@@ -351,12 +361,14 @@ export function CanvasStage({
               ? 'cursor-default'
               : tool === 'move'
               ? 'cursor-grab active:cursor-grabbing'
+              : tool === 'wand'
+              ? 'cursor-crosshair'
               : 'cursor-none'
           }`}
         />
 
         {/* Brush cursor */}
-        {!compareMode && tool !== 'move' && cursorPos && (
+        {!compareMode && tool !== 'move' && tool !== 'wand' && cursorPos && (
           <div
             className="pointer-events-none absolute rounded-full border-2 border-white shadow-[0_0_0_1px_rgba(0,0,0,0.6)]"
             style={{
@@ -451,26 +463,51 @@ export function CanvasStage({
         )}
       </div>
 
-      {/* Show a compact painting bar ONLY while erasing/restoring */}
+      {/* Show a compact pill ONLY while erasing, restoring, or using Magic Erase */}
       {tool !== 'move' && !compareMode && (
-        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-[#141517] text-white rounded-full pl-3.5 pr-2 py-1.5 shadow-xl text-[12px] font-medium z-20">
-          <span>{tool === 'erase' ? 'Erase' : 'Restore'}</span>
+        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-[#141517] text-white rounded-full pl-3.5 pr-2 py-1.5 shadow-xl text-[12px] font-medium z-20 whitespace-nowrap">
+          <span>
+            {tool === 'wand' ? 'Click spot to erase' : tool === 'erase' ? 'Erase' : 'Restore'}
+          </span>
           <div className="flex items-center gap-1 border-l border-white/15 pl-2">
-            <button
-              onClick={() => onBrushSizeChange(Math.max(10, brushSize - 10))}
-              title="Smaller brush"
-              className="p-1 rounded-full hover:bg-white/15 cursor-pointer"
-            >
-              <Minus className="w-3 h-3" />
-            </button>
-            <span className="w-7 text-center tabular-nums text-[11px]">{brushSize}</span>
-            <button
-              onClick={() => onBrushSizeChange(Math.min(120, brushSize + 10))}
-              title="Larger brush"
-              className="p-1 rounded-full hover:bg-white/15 cursor-pointer"
-            >
-              <Plus className="w-3 h-3" />
-            </button>
+            {tool === 'wand' ? (
+              <>
+                <span className="text-[11px] text-white/70 mr-0.5 hidden sm:inline">Strength</span>
+                <button
+                  onClick={() => onWandToleranceChange(Math.max(10, wandTolerance - 6))}
+                  title="Tighter match"
+                  className="p-1 rounded-full hover:bg-white/15 cursor-pointer"
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+                <span className="w-6 text-center tabular-nums text-[11px]">{wandTolerance}</span>
+                <button
+                  onClick={() => onWandToleranceChange(Math.min(80, wandTolerance + 6))}
+                  title="Wider match"
+                  className="p-1 rounded-full hover:bg-white/15 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  onClick={() => onBrushSizeChange(Math.max(10, brushSize - 10))}
+                  title="Smaller brush"
+                  className="p-1 rounded-full hover:bg-white/15 cursor-pointer"
+                >
+                  <Minus className="w-3 h-3" />
+                </button>
+                <span className="w-7 text-center tabular-nums text-[11px]">{brushSize}</span>
+                <button
+                  onClick={() => onBrushSizeChange(Math.min(120, brushSize + 10))}
+                  title="Larger brush"
+                  className="p-1 rounded-full hover:bg-white/15 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                </button>
+              </>
+            )}
           </div>
           {canUndo && (
             <button

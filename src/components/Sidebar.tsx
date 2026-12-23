@@ -9,6 +9,7 @@ import {
   Trash2,
   Undo2,
   Upload,
+  Wand2,
 } from 'lucide-react'
 import {
   ASPECT_RATIOS,
@@ -331,10 +332,15 @@ export function Sidebar({
             />
             <div className="grid grid-cols-2 gap-1.5 pt-0.5">
               <button
-                onClick={onRemoveExtras}
-                className="py-1.5 px-2 rounded-lg border border-black/10 bg-[#FAFAFA] hover:bg-[#F1F2F4] text-[11.5px] font-semibold text-[#2A2C32] transition cursor-pointer"
+                onClick={() => onToolChange(tool === 'wand' ? 'move' : 'wand')}
+                className={`py-1.5 px-2 rounded-lg border text-[11.5px] font-semibold transition cursor-pointer flex items-center justify-center gap-1 ${
+                  tool === 'wand'
+                    ? 'border-[#4F46E5] bg-[#EEF2FF] text-[#3730A3]'
+                    : 'border-black/10 bg-[#FAFAFA] hover:bg-[#F1F2F4] text-[#2A2C32]'
+                }`}
               >
-                Keep Main Subject
+                <Wand2 className="w-3 h-3" />
+                {tool === 'wand' ? 'Stop Magic' : 'Magic Erase'}
               </button>
               <button
                 onClick={() => onToolChange(tool === 'erase' ? 'move' : 'erase')}
@@ -345,9 +351,15 @@ export function Sidebar({
                 }`}
               >
                 <Eraser className="w-3 h-3" />
-                {tool === 'erase' ? 'Stop Erasing' : 'Erase Spot'}
+                {tool === 'erase' ? 'Stop Brush' : 'Erase Brush'}
               </button>
             </div>
+            <button
+              onClick={onRemoveExtras}
+              className="w-full py-1.5 px-2 rounded-lg border border-black/10 bg-white hover:bg-[#F7F7F8] text-[11.5px] font-medium text-[#3B3E45] transition cursor-pointer"
+            >
+              Keep Main Subject Only
+            </button>
           </div>
 
           {/* Background Blur (only when useful) */}
@@ -515,7 +527,7 @@ export function Sidebar({
                   disabled={isRemoving}
                   className="py-1.5 rounded-lg border border-black/10 bg-[#FAFAFA] hover:bg-[#F1F2F4] text-[#2A2C32] text-[11.5px] font-semibold transition cursor-pointer disabled:opacity-50"
                 >
-                  Re-run HD AI
+                  Re-run AI
                 </button>
                 <button
                   onClick={onResetCutout}

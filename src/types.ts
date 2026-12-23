@@ -101,7 +101,7 @@ export interface AspectRatioOption {
   ratio: number | null // null = original image ratio
 }
 
-export type ActiveTool = 'move' | 'erase' | 'restore'
+export type ActiveTool = 'move' | 'wand' | 'erase' | 'restore'
 export type SidebarTab = 'backdrop' | 'refine' | 'adjust'
 export type CheckerTone = 'light' | 'dark'
 export type ExportFormat = 'png' | 'jpeg' | 'webp'

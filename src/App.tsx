@@ -26,7 +26,7 @@ import {
   type HistoryItem,
   type LocalUser,
 } from './lib/localStore'
-import { applyMaskCleanup, keepMainSubjectOnly } from './lib/maskCleanup'
+import { applyMaskCleanup, keepMainSubjectOnly, magicEraseAtPoint } from './lib/maskCleanup'
 import type {
   ActiveTool,
   AspectRatioId,
@@ -74,7 +74,7 @@ export function App() {
   const [rawCutoutCanvas, setRawCutoutCanvas] = useState<HTMLCanvasElement | null>(null)
   const [cutoutCanvas, setCutoutCanvas] = useState<HTMLCanvasElement | null>(null)
   const [cutoutVersion, setCutoutVersion] = useState(0)
-  const [cleanupStrength, setCleanupStrength] = useState(55)
+  const [cleanupStrength, setCleanupStrength] = useState(48)
 
   const [removalStatus, setRemovalStatus] = useState<RemovalStatus>({
     state: 'idle',
@@ -91,6 +91,7 @@ export function App() {
 
   const [tool, setTool] = useState<ActiveTool>('move')
   const [brushSize, setBrushSize] = useState(44)
+  const [wandTolerance, setWandTolerance] = useState(32)
   const [compareMode, setCompareMode] = useState(false)
 
   const [undoStack, setUndoStack] = useState<HTMLCanvasElement[]>([])
@@ -113,10 +114,10 @@ export function App() {
   }, [])
 
   useEffect(() => {
-    // Preload lightweight AI model in the background so first cutout feels instant
+    // Preload balanced HD AI model (isnet_fp16) in the background
     const timer = window.setTimeout(() => {
-      warmAiModel('isnet_quint8')
-    }, 500)
+      warmAiModel('isnet_fp16')
+    }, 450)
     return () => {
       window.clearTimeout(timer)
       if (sourceObjectUrlRef.current) URL.revokeObjectURL(sourceObjectUrlRef.current)
@@ -189,7 +190,7 @@ export function App() {
   }, [user, showToast])
 
   const runRemoval = useCallback(
-    async (targetUrl: string, model: AiModelQuality = 'isnet_quint8') => {
+    async (targetUrl: string, model: AiModelQuality = 'isnet_fp16') => {
       const runId = ++activeRunRef.current
       setRemovalStatus({ state: 'loading', progress: 6, message: 'Preparing photo…' })
       try {
@@ -201,8 +202,8 @@ export function App() {
           },
         })
         if (activeRunRef.current !== runId) return
-        // Automatically remove semi-transparent ghost haze + tiny stray disconnected fragments
-        const defaultStrength = 55
+        // Balanced cleanup: removes ghost haze while preserving hair & layered edges
+        const defaultStrength = 48
         const cleaned = applyMaskCleanup(rawCanvas, {
           cleanupStrength: defaultStrength,
           defringe: true,
@@ -241,7 +242,7 @@ export function App() {
       setRawCutoutCanvas(null)
       setCutoutCanvas(imageToCanvas(img))
       setCutoutVersion((v) => v + 1)
-      setCleanupStrength(55)
+      setCleanupStrength(48)
       setTransform(DEFAULT_TRANSFORM)
       setShadow(DEFAULT_SHADOW)
       setAspectRatio('original')
@@ -385,6 +386,28 @@ export function App() {
       setCutoutVersion((v) => v + 1)
     },
     [rawCutoutCanvas]
+  )
+
+  const handleWandClick = useCallback(
+    (imgX: number, imgY: number) => {
+      if (!cutoutCanvas || !originalImg) return
+      const before = cloneCanvas(cutoutCanvas)
+      const { canvas: next, erasedPixels } = magicEraseAtPoint(
+        cutoutCanvas,
+        originalImg,
+        imgX,
+        imgY,
+        wandTolerance
+      )
+      if (erasedPixels > 0) {
+        handleCommitBrushStroke(before)
+        setCutoutCanvas(next)
+        setCutoutVersion((v) => v + 1)
+      } else {
+        showToast('Try clicking directly on a background spot')
+      }
+    },
+    [cutoutCanvas, originalImg, wandTolerance, handleCommitBrushStroke, showToast]
   )
 
   const handleRemoveExtras = useCallback(() => {
@@ -559,6 +582,9 @@ export function App() {
           }}
           brushSize={brushSize}
           onBrushSizeChange={setBrushSize}
+          wandTolerance={wandTolerance}
+          onWandToleranceChange={setWandTolerance}
+          onWandClick={handleWandClick}
           canUndo={undoStack.length > 0}
           onUndo={handleUndo}
           compareMode={compareMode}

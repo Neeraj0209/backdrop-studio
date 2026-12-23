@@ -196,3 +196,128 @@ export function keepMainSubjectOnly(
   ctx.putImageData(imgData, 0, 0)
   return { canvas: out, removedIslands }
 }
+
+/**
+ * 1-click Magic Erase Wand: flood-fills from (startX, startY) across connected
+ * pixels whose RGB color is similar to the clicked spot (using the original
+ * image colors so subject edges stay accurate) and erases them cleanly with a
+ * subtle soft feather at the boundary.
+ */
+export function magicEraseAtPoint(
+  cutoutCanvas: HTMLCanvasElement,
+  originalImg: HTMLImageElement,
+  startX: number,
+  startY: number,
+  tolerance = 32
+): { canvas: HTMLCanvasElement; erasedPixels: number } {
+  const w = cutoutCanvas.width
+  const h = cutoutCanvas.height
+  const sx = Math.max(0, Math.min(w - 1, Math.round(startX)))
+  const sy = Math.max(0, Math.min(h - 1, Math.round(startY)))
+
+  const out = document.createElement('canvas')
+  out.width = w
+  out.height = h
+  const ctx = out.getContext('2d')!
+  ctx.drawImage(cutoutCanvas, 0, 0)
+
+  const cutoutData = ctx.getImageData(0, 0, w, h)
+  const outPixels = cutoutData.data
+
+  // Read original RGB pixels at cutout resolution for reliable color boundary detection
+  const origCanvas = document.createElement('canvas')
+  origCanvas.width = w
+  origCanvas.height = h
+  const octx = origCanvas.getContext('2d')!
+  octx.drawImage(originalImg, 0, 0, w, h)
+  const origPixels = octx.getImageData(0, 0, w, h).data
+
+  // Average a 3x3 patch around click point so noise doesn't skew target color
+  let tr = 0
+  let tg = 0
+  let tb = 0
+  let samples = 0
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const nx = Math.max(0, Math.min(w - 1, sx + dx))
+      const ny = Math.max(0, Math.min(h - 1, sy + dy))
+      const idx = (ny * w + nx) * 4
+      if (outPixels[idx + 3] > 10) {
+        tr += origPixels[idx]
+        tg += origPixels[idx + 1]
+        tb += origPixels[idx + 2]
+        samples++
+      }
+    }
+  }
+  if (samples === 0) {
+    return { canvas: out, erasedPixels: 0 }
+  }
+  tr /= samples
+  tg /= samples
+  tb /= samples
+
+  // Perceptual weighted RGB distance squared
+  const colorDist = (idx: number) => {
+    const dr = origPixels[idx] - tr
+    const dg = origPixels[idx + 1] - tg
+    const db = origPixels[idx + 2] - tb
+    return Math.sqrt(dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11)
+  }
+
+  const hardTol = tolerance * 0.78
+  const softTol = tolerance * 1.18
+  const total = w * h
+  const visited = new Uint8Array(total)
+  const queue = new Int32Array(total)
+  let head = 0
+  let tail = 0
+  let erasedPixels = 0
+
+  const seed = sy * w + sx
+  visited[seed] = 1
+  queue[tail++] = seed
+
+  while (head < tail) {
+    const p = queue[head++]
+    const idx = p * 4
+    const alpha = outPixels[idx + 3]
+    if (alpha === 0) continue
+
+    const d = colorDist(idx)
+    if (d <= hardTol) {
+      outPixels[idx + 3] = 0
+      erasedPixels++
+    } else if (d <= softTol) {
+      const ratio = (d - hardTol) / Math.max(1, softTol - hardTol)
+      outPixels[idx + 3] = Math.round(alpha * ratio * ratio)
+      erasedPixels++
+      // Don't expand aggressively past the soft boundary
+      continue
+    } else {
+      continue
+    }
+
+    const x = p % w
+    const y = (p - x) / w
+    if (x > 0 && !visited[p - 1]) {
+      visited[p - 1] = 1
+      queue[tail++] = p - 1
+    }
+    if (x < w - 1 && !visited[p + 1]) {
+      visited[p + 1] = 1
+      queue[tail++] = p + 1
+    }
+    if (y > 0 && !visited[p - w]) {
+      visited[p - w] = 1
+      queue[tail++] = p - w
+    }
+    if (y < h - 1 && !visited[p + w]) {
+      visited[p + w] = 1
+      queue[tail++] = p + w
+    }
+  }
+
+  ctx.putImageData(cutoutData, 0, 0)
+  return { canvas: out, erasedPixels }
+}
