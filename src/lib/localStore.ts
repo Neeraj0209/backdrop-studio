@@ -3,6 +3,8 @@ export interface LocalUser {
   name: string
   email: string
   phone: string
+  city: string
+  occupation: string
   createdAt: number
 }
 
@@ -59,16 +61,20 @@ export function signInLocalUser(input: {
   name: string
   email: string
   phone: string
+  city: string
+  occupation: string
 }): LocalUser {
   const email = input.email.trim().toLowerCase()
   const name = input.name.trim()
   const phone = input.phone.trim()
+  const city = input.city.trim()
+  const occupation = input.occupation.trim()
   const users = readUsers()
   const existingIdx = users.findIndex((u) => u.email === email)
 
   let user: LocalUser
   if (existingIdx >= 0) {
-    user = { ...users[existingIdx], name, phone }
+    user = { ...users[existingIdx], name, phone, city, occupation }
     users[existingIdx] = user
   } else {
     user = {
@@ -76,6 +82,8 @@ export function signInLocalUser(input: {
       name,
       email,
       phone,
+      city,
+      occupation,
       createdAt: Date.now(),
     }
     users.unshift(user)

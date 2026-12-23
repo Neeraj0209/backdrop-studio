@@ -7,7 +7,13 @@ interface AccountModalProps {
   user: LocalUser | null
   historyCount: number
   onClose: () => void
-  onSaveProfile: (input: { name: string; email: string; phone: string }) => void
+  onSaveProfile: (input: {
+    name: string
+    email: string
+    phone: string
+    city: string
+    occupation: string
+  }) => void
   onSignOut: () => void
   onOpenHistory: () => void
 }
@@ -24,6 +30,8 @@ export function AccountModal({
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
+  const [city, setCity] = useState('')
+  const [occupation, setOccupation] = useState('')
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -31,6 +39,8 @@ export function AccountModal({
       setName(user?.name ?? '')
       setEmail(user?.email ?? '')
       setPhone(user?.phone ?? '')
+      setCity(user?.city ?? '')
+      setOccupation(user?.occupation ?? '')
       setError(null)
     }
   }, [open, user])
@@ -53,7 +63,7 @@ export function AccountModal({
       return
     }
     setError(null)
-    onSaveProfile({ name, email, phone })
+    onSaveProfile({ name, email, phone, city, occupation })
     onClose()
   }
 
@@ -120,6 +130,29 @@ export function AccountModal({
               placeholder="+91 98765 43210"
               className="w-full px-3 py-2.5 rounded-xl border border-black/12 bg-[#FAFAFC] text-[13.5px] text-[#141517] focus:outline-none focus:ring-2 focus:ring-[#4F46E5]/30 focus:border-[#4F46E5] transition"
             />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[12px] font-medium text-[#3B3E45] mb-1">City</label>
+              <input
+                type="text"
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                placeholder="e.g. Jaipur"
+                className="w-full px-3 py-2.5 rounded-xl border border-black/12 bg-[#FAFAFC] text-[13.5px] text-[#141517] focus:outline-none focus:ring-2 focus:ring-[#4F46E5]/30 focus:border-[#4F46E5] transition"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium text-[#3B3E45] mb-1">Occupation</label>
+              <input
+                type="text"
+                value={occupation}
+                onChange={(e) => setOccupation(e.target.value)}
+                placeholder="e.g. Seller"
+                className="w-full px-3 py-2.5 rounded-xl border border-black/12 bg-[#FAFAFC] text-[13.5px] text-[#141517] focus:outline-none focus:ring-2 focus:ring-[#4F46E5]/30 focus:border-[#4F46E5] transition"
+              />
+            </div>
           </div>
 
           {error && <p className="text-[12px] font-medium text-[#DC2626]">{error}</p>}

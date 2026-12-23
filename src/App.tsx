@@ -132,7 +132,13 @@ export function App() {
   }, [user])
 
   const handleSaveProfile = useCallback(
-    (input: { name: string; email: string; phone: string }) => {
+    (input: {
+      name: string
+      email: string
+      phone: string
+      city: string
+      occupation: string
+    }) => {
       const saved = signInLocalUser(input)
       setUser(saved)
       showToast(`Welcome, ${saved.name.split(' ')[0]}!`)
