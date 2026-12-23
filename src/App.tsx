@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AccountModal } from './components/AccountModal'
 import { CanvasStage } from './components/CanvasStage'
 import { Header } from './components/Header'
+import { HistoryDrawer } from './components/HistoryDrawer'
 import { LandingUpload } from './components/LandingUpload'
 import { Sidebar } from './components/Sidebar'
 import { ASPECT_RATIOS, DEFAULT_SHADOW, TRANSPARENT_PRESET } from './lib/backgrounds'
@@ -10,6 +12,17 @@ import {
   runAiBackgroundRemoval,
 } from './lib/bgRemoval'
 import { loadImage, renderComposite } from './lib/canvasRenderer'
+import {
+  addHistoryItem,
+  clearUserHistory,
+  deleteHistoryItem,
+  getActiveUser,
+  getUserHistory,
+  signInLocalUser,
+  signOutLocalUser,
+  type HistoryItem,
+  type LocalUser,
+} from './lib/localStore'
 import { applyMaskCleanup, keepMainSubjectOnly } from './lib/maskCleanup'
 import type {
   ActiveTool,
@@ -80,6 +93,11 @@ export function App() {
   const [undoStack, setUndoStack] = useState<HTMLCanvasElement[]>([])
   const [toast, setToast] = useState<string | null>(null)
 
+  const [user, setUser] = useState<LocalUser | null>(() => getActiveUser())
+  const [historyItems, setHistoryItems] = useState<HistoryItem[]>([])
+  const [accountOpen, setAccountOpen] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
+
   const sourceObjectUrlRef = useRef<string | null>(null)
   const uploadedUrlsRef = useRef<string[]>([])
   const activeRunRef = useRef(0)
@@ -97,6 +115,63 @@ export function App() {
       uploadedUrlsRef.current.forEach((u) => URL.revokeObjectURL(u))
     }
   }, [])
+
+  // Load saved local history whenever signed-in user changes
+  useEffect(() => {
+    let alive = true
+    if (!user) {
+      setHistoryItems([])
+      return
+    }
+    getUserHistory(user.id).then((items) => {
+      if (alive) setHistoryItems(items)
+    })
+    return () => {
+      alive = false
+    }
+  }, [user])
+
+  const handleSaveProfile = useCallback(
+    (input: { name: string; email: string; phone: string }) => {
+      const saved = signInLocalUser(input)
+      setUser(saved)
+      showToast(`Welcome, ${saved.name.split(' ')[0]}!`)
+    },
+    [showToast]
+  )
+
+  const handleSignOut = useCallback(() => {
+    signOutLocalUser()
+    setUser(null)
+    setHistoryItems([])
+    setHistoryOpen(false)
+    showToast('Signed out')
+  }, [showToast])
+
+  const handleDownloadHistoryItem = useCallback((item: HistoryItem) => {
+    const ext = item.format === 'jpeg' ? 'jpg' : item.format
+    const url = URL.createObjectURL(item.blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${item.fileName}-new-bg.${ext}`
+    a.click()
+    URL.revokeObjectURL(url)
+  }, [])
+
+  const handleDeleteHistoryItem = useCallback(
+    async (id: string) => {
+      await deleteHistoryItem(id)
+      setHistoryItems((prev) => prev.filter((item) => item.id !== id))
+    },
+    []
+  )
+
+  const handleClearHistory = useCallback(async () => {
+    if (!user) return
+    await clearUserHistory(user.id)
+    setHistoryItems([])
+    showToast('History cleared')
+  }, [user, showToast])
 
   const runRemoval = useCallback(async (targetUrl: string) => {
     const runId = ++activeRunRef.current
@@ -357,13 +432,60 @@ export function App() {
       a.download = `${sourceName}-new-bg.${ext}`
       a.click()
       URL.revokeObjectURL(url)
-      showToast(`Saved ${sourceName}-new-bg.${ext}`)
+
+      // Auto-save edit to local browser history when signed in
+      if (user) {
+        const record = await addHistoryItem({
+          userId: user.id,
+          fileName: sourceName,
+          backgroundName: bg.preset.name || 'Transparent',
+          format,
+          width: w,
+          height: h,
+          blob,
+        })
+        if (record) {
+          setHistoryItems((prev) => [record, ...prev.slice(0, 23)])
+        }
+        showToast(`Saved & added to history`)
+      } else {
+        showToast(`Saved ${sourceName}-new-bg.${ext}`)
+      }
     },
-    [cutoutCanvas, canvasWidth, canvasHeight, bg, transform, shadow, sourceName, showToast]
+    [cutoutCanvas, canvasWidth, canvasHeight, bg, transform, shadow, sourceName, showToast, user]
   )
 
   if (!sourceUrl || !originalImg || !cutoutCanvas) {
-    return <LandingUpload onSelectFile={handleSelectFile} onSelectSample={handleSelectSample} />
+    return (
+      <>
+        <LandingUpload
+          onSelectFile={handleSelectFile}
+          onSelectSample={handleSelectSample}
+          user={user}
+          historyCount={historyItems.length}
+          onOpenAccount={() => setAccountOpen(true)}
+          onOpenHistory={() => setHistoryOpen(true)}
+        />
+        <AccountModal
+          open={accountOpen}
+          user={user}
+          historyCount={historyItems.length}
+          onClose={() => setAccountOpen(false)}
+          onSaveProfile={handleSaveProfile}
+          onSignOut={handleSignOut}
+          onOpenHistory={() => setHistoryOpen(true)}
+        />
+        <HistoryDrawer
+          open={historyOpen}
+          user={user}
+          items={historyItems}
+          onClose={() => setHistoryOpen(false)}
+          onDownloadItem={handleDownloadHistoryItem}
+          onDeleteItem={handleDeleteHistoryItem}
+          onClearAll={handleClearHistory}
+        />
+      </>
+    )
   }
 
   return (
@@ -390,6 +512,10 @@ export function App() {
         onToggleCompare={() => setCompareMode((c) => !c)}
         hasCutout={removalStatus.state !== 'loading'}
         onDownload={handleDownload}
+        user={user}
+        historyCount={historyItems.length}
+        onOpenAccount={() => setAccountOpen(true)}
+        onOpenHistory={() => setHistoryOpen(true)}
       />
 
       <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden">
@@ -456,6 +582,26 @@ export function App() {
           {toast}
         </div>
       )}
+
+      <AccountModal
+        open={accountOpen}
+        user={user}
+        historyCount={historyItems.length}
+        onClose={() => setAccountOpen(false)}
+        onSaveProfile={handleSaveProfile}
+        onSignOut={handleSignOut}
+        onOpenHistory={() => setHistoryOpen(true)}
+      />
+
+      <HistoryDrawer
+        open={historyOpen}
+        user={user}
+        items={historyItems}
+        onClose={() => setHistoryOpen(false)}
+        onDownloadItem={handleDownloadHistoryItem}
+        onDeleteItem={handleDeleteHistoryItem}
+        onClearAll={handleClearHistory}
+      />
     </div>
   )
 }

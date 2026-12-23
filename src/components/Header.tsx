@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, Columns2, Download, ImagePlus, Layers } from 'lucide-react'
+import { ChevronDown, Columns2, Download, History, ImagePlus, Layers, User } from 'lucide-react'
+import type { LocalUser } from '../lib/localStore'
 import type { ExportFormat } from '../types'
 
 interface HeaderProps {
@@ -8,6 +9,10 @@ interface HeaderProps {
   onToggleCompare: () => void
   hasCutout: boolean
   onDownload: (format: ExportFormat, quality: number, scale: number) => void
+  user: LocalUser | null
+  historyCount: number
+  onOpenAccount: () => void
+  onOpenHistory: () => void
 }
 
 export function Header({
@@ -16,6 +21,10 @@ export function Header({
   onToggleCompare,
   hasCutout,
   onDownload,
+  user,
+  historyCount,
+  onOpenAccount,
+  onOpenHistory,
 }: HeaderProps) {
   const [formatMenuOpen, setFormatMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -56,8 +65,41 @@ export function Header({
         </button>
       </div>
 
-      {/* Right: Before/After + Download */}
+      {/* Right: Optional Sign-in / History + Before/After + Download */}
       <div className="flex items-center gap-2">
+        {user && (
+          <button
+            onClick={onOpenHistory}
+            title="Saved history"
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[12px] font-medium border border-black/10 bg-white text-[#2A2C32] hover:bg-[#F7F7F8] transition cursor-pointer"
+          >
+            <History className="w-3.5 h-3.5 text-[#4F46E5]" />
+            <span>{historyCount}</span>
+          </button>
+        )}
+
+        <button
+          onClick={onOpenAccount}
+          title={user ? `Signed in as ${user.name}` : 'Optional sign in to save history'}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[12px] font-medium border border-black/10 bg-white text-[#2A2C32] hover:border-[#141517] transition cursor-pointer"
+        >
+          {user ? (
+            <>
+              <span className="w-4.5 h-4.5 rounded-full bg-[#141517] text-white text-[10px] font-semibold flex items-center justify-center uppercase">
+                {user.name.slice(0, 1)}
+              </span>
+              <span className="hidden md:inline max-w-[80px] truncate">
+                {user.name.split(' ')[0]}
+              </span>
+            </>
+          ) : (
+            <>
+              <User className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Sign in</span>
+            </>
+          )}
+        </button>
+
         <button
           onClick={onToggleCompare}
           disabled={!hasCutout}
