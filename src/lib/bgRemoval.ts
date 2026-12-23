@@ -1,6 +1,107 @@
-import { removeBackground, type Config } from '@imgly/background-removal'
+import { preload, removeBackground, type Config } from '@imgly/background-removal'
 
-export type AiModelQuality = 'isnet_quint8' | 'isnet_fp16' | 'isnet'
+export type AiModelQuality = 'isnet_quint8' | 'isnet_fp16'
+
+const MAX_INFERENCE_EDGE = 1280
+let preloadPromise: Promise<void> | null = null
+
+/**
+ * Warm up the lightweight quantized model in the background while the user
+ * picks a photo, so the first removal starts almost immediately.
+ */
+export function warmAiModel(model: AiModelQuality = 'isnet_quint8') {
+  if (preloadPromise) return
+  preloadPromise = preload({
+    model,
+    output: { format: 'image/png', quality: 1 },
+  }).catch(() => {
+    preloadPromise = null
+  })
+}
+
+async function sourceToBlob(source: Blob | File | string): Promise<Blob> {
+  if (source instanceof Blob) return source
+  const absUrl =
+    source.startsWith('blob:') || source.startsWith('data:')
+      ? source
+      : new URL(source, window.location.origin).href
+  const res = await fetch(absUrl)
+  if (!res.ok) {
+    throw new Error(`Failed to load source image (HTTP ${res.status})`)
+  }
+  return res.blob()
+}
+
+async function loadBlobToImage(blob: Blob): Promise<HTMLImageElement> {
+  const url = URL.createObjectURL(blob)
+  try {
+    return await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image()
+      img.onload = () => resolve(img)
+      img.onerror = reject
+      img.src = url
+    })
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+/**
+ * Downscales huge photos before sending to AI inference (dramatically faster &
+ * avoids mobile memory crashes), while keeping the original full-res image to
+ * reapply the crisp alpha mask at the end.
+ */
+async function prepareInferenceBlob(originalImg: HTMLImageElement): Promise<{
+  blob: Blob
+  wasResized: boolean
+}> {
+  const w = originalImg.naturalWidth
+  const h = originalImg.naturalHeight
+  const maxDim = Math.max(w, h)
+  const scale = maxDim > MAX_INFERENCE_EDGE ? MAX_INFERENCE_EDGE / maxDim : 1
+  const tw = Math.max(1, Math.round(w * scale))
+  const th = Math.max(1, Math.round(h * scale))
+
+  const c = document.createElement('canvas')
+  c.width = tw
+  c.height = th
+  const ctx = c.getContext('2d')!
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(originalImg, 0, 0, tw, th)
+
+  const blob = await new Promise<Blob | null>((resolve) =>
+    c.toBlob((b) => resolve(b), 'image/jpeg', 0.92)
+  )
+  if (!blob) throw new Error('Could not prepare image for processing')
+  return { blob, wasResized: scale < 1 }
+}
+
+/**
+ * Applies a (possibly smaller) AI cutout alpha mask cleanly onto the original
+ * full-resolution image so downloaded files stay razor sharp.
+ */
+function applyMaskToFullRes(
+  originalImg: HTMLImageElement,
+  cutoutImg: HTMLImageElement
+): HTMLCanvasElement {
+  const ow = originalImg.naturalWidth
+  const oh = originalImg.naturalHeight
+  const canvas = document.createElement('canvas')
+  canvas.width = ow
+  canvas.height = oh
+  const ctx = canvas.getContext('2d')!
+
+  // Upscale alpha mask cleanly
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(cutoutImg, 0, 0, ow, oh)
+  // Paint original crisp RGB pixels strictly inside the alpha mask
+  ctx.globalCompositeOperation = 'source-in'
+  ctx.drawImage(originalImg, 0, 0, ow, oh)
+  ctx.globalCompositeOperation = 'source-over'
+  return canvas
+}
 
 export async function runAiBackgroundRemoval(
   source: Blob | File | string,
@@ -9,10 +110,16 @@ export async function runAiBackgroundRemoval(
     onProgress?: (progress: number, message: string) => void
   } = {}
 ): Promise<HTMLCanvasElement> {
-  const { model = 'isnet', onProgress } = options
+  const { model = 'isnet_quint8', onProgress } = options
+
+  onProgress?.(6, 'Preparing photo…')
+  const rawBlob = await sourceToBlob(source)
+  const originalImg = await loadBlobToImage(rawBlob)
+  const { blob: inferBlob, wasResized } = await prepareInferenceBlob(originalImg)
 
   const config: Config = {
     model,
+    device: 'cpu',
     output: {
       format: 'image/png',
       quality: 1,
@@ -21,53 +128,47 @@ export async function runAiBackgroundRemoval(
       if (!onProgress) return
       const ratio = total > 0 ? Math.min(1, Math.max(0, current / total)) : 0
       if (key.startsWith('fetch:')) {
-        onProgress(Math.round(ratio * 65), `Downloading AI model… ${Math.round(ratio * 100)}%`)
+        onProgress(8 + Math.round(ratio * 48), `Loading fast AI model… ${Math.round(ratio * 100)}%`)
       } else if (key.startsWith('compute:inference')) {
-        onProgress(65 + Math.round(ratio * 30), 'Detecting subject edges…')
+        onProgress(56 + Math.round(ratio * 36), 'Removing background…')
       } else {
-        onProgress(95, 'Refining cutout mask…')
+        onProgress(94, 'Cleaning up edges…')
       }
     },
   }
 
-  onProgress?.(4, 'Initializing local AI engine…')
-  // Always resolve relative/local string URLs into a real Blob so @imgly never
-  // resolves them against its remote publicPath CDN (https://staticimgly.com).
-  let input: Blob | File | string = source
-  if (typeof source === 'string' && !source.startsWith('blob:') && !source.startsWith('data:')) {
-    const absUrl = new URL(source, window.location.origin).href
-    const res = await fetch(absUrl)
-    if (!res.ok) {
-      throw new Error(`Failed to load source image (HTTP ${res.status})`)
-    }
-    input = await res.blob()
-  }
-  const blob = await removeBackground(input, config)
-  onProgress?.(98, 'Finalizing transparent PNG…')
-
-  const url = URL.createObjectURL(blob)
+  let resultBlob: Blob
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image()
-      el.onload = () => resolve(el)
-      el.onerror = reject
-      el.src = url
-    })
-    const canvas = document.createElement('canvas')
-    canvas.width = img.naturalWidth
-    canvas.height = img.naturalHeight
-    const ctx = canvas.getContext('2d')!
-    ctx.drawImage(img, 0, 0)
-    onProgress?.(100, 'Background removed')
-    return canvas
-  } finally {
-    URL.revokeObjectURL(url)
+    resultBlob = await removeBackground(inferBlob, config)
+  } catch (firstErr) {
+    // One automatic retry on transient fetch/WASM hiccup
+    onProgress?.(12, 'Retrying background removal…')
+    try {
+      resultBlob = await removeBackground(inferBlob, config)
+    } catch {
+      throw firstErr
+    }
   }
+
+  onProgress?.(97, 'Sharpening final cutout…')
+  const cutoutImg = await loadBlobToImage(resultBlob)
+
+  const finalCanvas = wasResized
+    ? applyMaskToFullRes(originalImg, cutoutImg)
+    : (() => {
+        const c = document.createElement('canvas')
+        c.width = cutoutImg.naturalWidth
+        c.height = cutoutImg.naturalHeight
+        c.getContext('2d')!.drawImage(cutoutImg, 0, 0)
+        return c
+      })()
+
+  onProgress?.(100, 'Done')
+  return finalCanvas
 }
 
 /**
  * Fast color-based background remover (good for solid studio shots or quick fallback).
- * Flood-fills from image corners within a perceptual RGB color tolerance.
  */
 export function removeSolidColorBg(
   originalImg: HTMLImageElement,
@@ -84,7 +185,6 @@ export function removeSolidColorBg(
   const imgData = ctx.getImageData(0, 0, w, h)
   const data = imgData.data
 
-  // Sample average corner colors
   const corners = [
     [0, 0],
     [w - 1, 0],
@@ -115,7 +215,6 @@ export function removeSolidColorBg(
     return best
   }
 
-  // Seed border pixels
   const push = (x: number, y: number) => {
     const p = y * w + x
     if (visited[p]) return
@@ -144,7 +243,8 @@ export function removeSolidColorBg(
     if (d <= tolSq) {
       data[idx + 3] = 0
     } else {
-      const ratio = (Math.sqrt(d) - Math.sqrt(tolSq)) / Math.max(1, Math.sqrt(softTolSq) - Math.sqrt(tolSq))
+      const ratio =
+        (Math.sqrt(d) - Math.sqrt(tolSq)) / Math.max(1, Math.sqrt(softTolSq) - Math.sqrt(tolSq))
       data[idx + 3] = Math.round(Math.min(1, Math.max(0, ratio)) * data[idx + 3])
     }
 

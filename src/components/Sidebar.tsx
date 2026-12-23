@@ -43,6 +43,8 @@ interface SidebarProps {
   canUndo: boolean
   onUndo: () => void
   onResetCutout: () => void
+  onRerunHq: () => void
+  isRemoving: boolean
   cleanupStrength: number
   onCleanupStrengthChange: (v: number) => void
   onRemoveExtras: () => void
@@ -136,6 +138,8 @@ export function Sidebar({
   canUndo,
   onUndo,
   onResetCutout,
+  onRerunHq,
+  isRemoving,
   cleanupStrength,
   onCleanupStrengthChange,
   onRemoveExtras,
@@ -505,13 +509,22 @@ export function Sidebar({
                 />
               </div>
 
-              <button
-                onClick={onResetCutout}
-                className="w-full py-1.5 rounded-lg border border-black/10 text-[#52555E] hover:bg-[#F7F7F8] text-[11.5px] font-medium transition flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <RotateCcw className="w-3 h-3" />
-                Reset Cutout
-              </button>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  onClick={onRerunHq}
+                  disabled={isRemoving}
+                  className="py-1.5 rounded-lg border border-black/10 bg-[#FAFAFA] hover:bg-[#F1F2F4] text-[#2A2C32] text-[11.5px] font-semibold transition cursor-pointer disabled:opacity-50"
+                >
+                  Re-run HD AI
+                </button>
+                <button
+                  onClick={onResetCutout}
+                  className="py-1.5 rounded-lg border border-black/10 text-[#52555E] hover:bg-[#F7F7F8] text-[11.5px] font-medium transition flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Reset
+                </button>
+              </div>
             </div>
           )}
         </div>

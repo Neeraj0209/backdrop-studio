@@ -10,6 +10,8 @@ import {
   imageToCanvas,
   removeSolidColorBg,
   runAiBackgroundRemoval,
+  warmAiModel,
+  type AiModelQuality,
 } from './lib/bgRemoval'
 import { loadImage, renderComposite } from './lib/canvasRenderer'
 import {
@@ -111,7 +113,12 @@ export function App() {
   }, [])
 
   useEffect(() => {
+    // Preload lightweight AI model in the background so first cutout feels instant
+    const timer = window.setTimeout(() => {
+      warmAiModel('isnet_quint8')
+    }, 500)
     return () => {
+      window.clearTimeout(timer)
       if (sourceObjectUrlRef.current) URL.revokeObjectURL(sourceObjectUrlRef.current)
       uploadedUrlsRef.current.forEach((u) => URL.revokeObjectURL(u))
     }
@@ -181,40 +188,43 @@ export function App() {
     showToast('History cleared')
   }, [user, showToast])
 
-  const runRemoval = useCallback(async (targetUrl: string) => {
-    const runId = ++activeRunRef.current
-    setRemovalStatus({ state: 'loading', progress: 6, message: 'Preparing photo…' })
-    try {
-      const rawCanvas = await runAiBackgroundRemoval(targetUrl, {
-        model: 'isnet',
-        onProgress: (progress, message) => {
-          if (activeRunRef.current !== runId) return
-          setRemovalStatus({ state: 'loading', progress, message })
-        },
-      })
-      if (activeRunRef.current !== runId) return
-      // Automatically remove semi-transparent ghost haze + tiny stray disconnected fragments
-      const defaultStrength = 55
-      const cleaned = applyMaskCleanup(rawCanvas, {
-        cleanupStrength: defaultStrength,
-        defringe: true,
-      })
-      const { canvas: mainCleaned } = keepMainSubjectOnly(cleaned, 0.14)
-      setRawCutoutCanvas(rawCanvas)
-      setCleanupStrength(defaultStrength)
-      setCutoutCanvas(mainCleaned)
-      setCutoutVersion((v) => v + 1)
-      setUndoStack([])
-      setRemovalStatus({ state: 'done', progress: 100, message: 'Done' })
-    } catch (err) {
-      if (activeRunRef.current !== runId) return
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Please try again or use Quick Remove for solid backgrounds.'
-      setRemovalStatus({ state: 'error', progress: 0, message: msg })
-    }
-  }, [])
+  const runRemoval = useCallback(
+    async (targetUrl: string, model: AiModelQuality = 'isnet_quint8') => {
+      const runId = ++activeRunRef.current
+      setRemovalStatus({ state: 'loading', progress: 6, message: 'Preparing photo…' })
+      try {
+        const rawCanvas = await runAiBackgroundRemoval(targetUrl, {
+          model,
+          onProgress: (progress, message) => {
+            if (activeRunRef.current !== runId) return
+            setRemovalStatus({ state: 'loading', progress, message })
+          },
+        })
+        if (activeRunRef.current !== runId) return
+        // Automatically remove semi-transparent ghost haze + tiny stray disconnected fragments
+        const defaultStrength = 55
+        const cleaned = applyMaskCleanup(rawCanvas, {
+          cleanupStrength: defaultStrength,
+          defringe: true,
+        })
+        const { canvas: mainCleaned } = keepMainSubjectOnly(cleaned, 0.14)
+        setRawCutoutCanvas(rawCanvas)
+        setCleanupStrength(defaultStrength)
+        setCutoutCanvas(mainCleaned)
+        setCutoutVersion((v) => v + 1)
+        setUndoStack([])
+        setRemovalStatus({ state: 'done', progress: 100, message: 'Done' })
+      } catch (err) {
+        if (activeRunRef.current !== runId) return
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Please try again or use Quick Remove for solid backgrounds.'
+        setRemovalStatus({ state: 'error', progress: 0, message: msg })
+      }
+    },
+    []
+  )
 
   const openImageUrl = useCallback(
     async (url: string, name: string, isObjectUrl: boolean) => {
@@ -400,14 +410,16 @@ export function App() {
   }, [originalImg, cutoutCanvas, handleCommitBrushStroke, showToast])
 
   const handleDownload = useCallback(
-    async (format: ExportFormat, quality: number, scale: number) => {
+    async (format: ExportFormat, quality: number, targetWidth: number, targetHeight: number) => {
       if (!cutoutCanvas) return
-      const w = Math.min(4096, Math.round(canvasWidth * scale))
-      const h = Math.min(4096, Math.round(canvasHeight * scale))
+      const w = Math.max(1, Math.min(4096, Math.round(targetWidth)))
+      const h = Math.max(1, Math.min(4096, Math.round(targetHeight)))
       const out = document.createElement('canvas')
       out.width = w
       out.height = h
       const ctx = out.getContext('2d')!
+      ctx.imageSmoothingEnabled = true
+      ctx.imageSmoothingQuality = 'high'
 
       const effectiveBg: BackgroundSettings =
         format === 'jpeg' && bg.preset.category === 'transparent'
@@ -437,7 +449,7 @@ export function App() {
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `${sourceName}-new-bg.${ext}`
+      a.download = `${sourceName}-${w}x${h}.${ext}`
       a.click()
       URL.revokeObjectURL(url)
 
@@ -457,10 +469,10 @@ export function App() {
         }
         showToast(`Saved & added to history`)
       } else {
-        showToast(`Saved ${sourceName}-new-bg.${ext}`)
+        showToast(`Saved ${sourceName}-${w}x${h}.${ext}`)
       }
     },
-    [cutoutCanvas, canvasWidth, canvasHeight, bg, transform, shadow, sourceName, showToast, user]
+    [cutoutCanvas, bg, transform, shadow, sourceName, showToast, user]
   )
 
   if (!sourceUrl || !originalImg || !cutoutCanvas) {
@@ -519,6 +531,8 @@ export function App() {
         compareMode={compareMode}
         onToggleCompare={() => setCompareMode((c) => !c)}
         hasCutout={removalStatus.state !== 'loading'}
+        canvasWidth={canvasWidth}
+        canvasHeight={canvasHeight}
         onDownload={handleDownload}
         user={user}
         historyCount={historyItems.length}
@@ -574,6 +588,8 @@ export function App() {
           canUndo={undoStack.length > 0}
           onUndo={handleUndo}
           onResetCutout={handleResetCutout}
+          onRerunHq={() => sourceUrl && runRemoval(sourceUrl, 'isnet_fp16')}
+          isRemoving={removalStatus.state === 'loading'}
           cleanupStrength={cleanupStrength}
           onCleanupStrengthChange={handleCleanupStrengthChange}
           onRemoveExtras={handleRemoveExtras}

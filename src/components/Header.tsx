@@ -3,16 +3,36 @@ import { ChevronDown, Columns2, Download, History, ImagePlus, Layers, User } fro
 import type { LocalUser } from '../lib/localStore'
 import type { ExportFormat } from '../types'
 
+interface ResolutionOption {
+  id: 'standard' | 'original' | 'hd' | '4k'
+  label: string
+  sublabel: string
+  width: number
+  height: number
+}
+
 interface HeaderProps {
   onNewImage: () => void
   compareMode: boolean
   onToggleCompare: () => void
   hasCutout: boolean
-  onDownload: (format: ExportFormat, quality: number, scale: number) => void
+  canvasWidth: number
+  canvasHeight: number
+  onDownload: (format: ExportFormat, quality: number, targetWidth: number, targetHeight: number) => void
   user: LocalUser | null
   historyCount: number
   onOpenAccount: () => void
   onOpenHistory: () => void
+}
+
+function fitMaxEdge(w: number, h: number, maxEdge: number): { width: number; height: number } {
+  const cur = Math.max(w, h)
+  if (cur <= 0) return { width: maxEdge, height: maxEdge }
+  const ratio = maxEdge / cur
+  return {
+    width: Math.max(1, Math.round(w * ratio)),
+    height: Math.max(1, Math.round(h * ratio)),
+  }
 }
 
 export function Header({
@@ -20,24 +40,47 @@ export function Header({
   compareMode,
   onToggleCompare,
   hasCutout,
+  canvasWidth,
+  canvasHeight,
   onDownload,
   user,
   historyCount,
   onOpenAccount,
   onOpenHistory,
 }: HeaderProps) {
-  const [formatMenuOpen, setFormatMenuOpen] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [format, setFormat] = useState<ExportFormat>('png')
+  const [resId, setResId] = useState<'standard' | 'original' | 'hd' | '4k'>('original')
   const menuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setFormatMenuOpen(false)
+        setExportOpen(false)
       }
     }
-    if (formatMenuOpen) document.addEventListener('mousedown', onDocClick)
+    if (exportOpen) document.addEventListener('mousedown', onDocClick)
     return () => document.removeEventListener('mousedown', onDocClick)
-  }, [formatMenuOpen])
+  }, [exportOpen])
+
+  const std = fitMaxEdge(canvasWidth, canvasHeight, 720)
+  const hd = fitMaxEdge(canvasWidth, canvasHeight, Math.max(1920, Math.min(2400, Math.max(canvasWidth, canvasHeight) * 2)))
+  const uhd = fitMaxEdge(canvasWidth, canvasHeight, 3840)
+
+  const resolutionOptions: ResolutionOption[] = [
+    { id: 'standard', label: 'Standard', sublabel: 'Fast · Web / WhatsApp', width: std.width, height: std.height },
+    { id: 'original', label: 'Original', sublabel: 'Exact photo size', width: canvasWidth, height: canvasHeight },
+    { id: 'hd', label: 'HD', sublabel: 'Sharp · Marketplace', width: hd.width, height: hd.height },
+    { id: '4k', label: '4K Ultra', sublabel: 'Print & Banners', width: uhd.width, height: uhd.height },
+  ]
+
+  const selectedRes = resolutionOptions.find((r) => r.id === resId) ?? resolutionOptions[1]
+  const qualityFor = (f: ExportFormat) => (f === 'jpeg' ? 0.92 : f === 'webp' ? 0.9 : 1)
+
+  const triggerDownload = () => {
+    onDownload(format, qualityFor(format), selectedRes.width, selectedRes.height)
+    setExportOpen(false)
+  }
 
   return (
     <header className="h-14 shrink-0 px-4 sm:px-5 bg-white border-b border-black/8 flex items-center justify-between gap-3 z-30">
@@ -110,13 +153,15 @@ export function Header({
           }`}
         >
           <Columns2 className="w-3.5 h-3.5" />
-          <span>{compareMode ? 'Showing Original' : 'Before / After'}</span>
+          <span className="hidden sm:inline">
+            {compareMode ? 'Showing Original' : 'Before / After'}
+          </span>
         </button>
 
         <div className="relative" ref={menuRef}>
           <div className="flex items-stretch rounded-full overflow-hidden bg-[#141517] text-white shadow-xs">
             <button
-              onClick={() => onDownload('png', 1, 1)}
+              onClick={() => onDownload(format, qualityFor(format), selectedRes.width, selectedRes.height)}
               disabled={!hasCutout}
               className="inline-flex items-center gap-1.5 pl-4 pr-3 py-1.5 text-[13px] font-semibold hover:bg-[#27292F] disabled:opacity-50 transition cursor-pointer"
             >
@@ -124,35 +169,87 @@ export function Header({
               <span>Download</span>
             </button>
             <button
-              onClick={() => setFormatMenuOpen((v) => !v)}
+              onClick={() => setExportOpen((v) => !v)}
               disabled={!hasCutout}
-              aria-label="More download formats"
+              aria-label="Choose resolution and format"
               className="pr-2.5 pl-1.5 border-l border-white/15 hover:bg-[#27292F] disabled:opacity-50 transition cursor-pointer"
             >
               <ChevronDown className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          {formatMenuOpen && (
-            <div className="absolute right-0 top-full mt-2 w-48 bg-white rounded-xl border border-black/10 shadow-[0_14px_36px_rgba(0,0,0,0.12)] p-1.5 z-50">
-              {(
-                [
-                  { format: 'png' as ExportFormat, label: 'PNG (Best quality)', q: 1, s: 1 },
-                  { format: 'jpeg' as ExportFormat, label: 'JPG (Smaller file)', q: 0.92, s: 1 },
-                  { format: 'webp' as ExportFormat, label: 'WebP (Web ready)', q: 0.9, s: 1 },
-                ] as const
-              ).map((item) => (
-                <button
-                  key={item.format}
-                  onClick={() => {
-                    onDownload(item.format, item.q, item.s)
-                    setFormatMenuOpen(false)
-                  }}
-                  className="w-full text-left px-3 py-2 rounded-lg text-[12.5px] font-medium text-[#2A2C32] hover:bg-[#F4F4F5] transition cursor-pointer"
-                >
-                  {item.label}
-                </button>
-              ))}
+          {exportOpen && (
+            <div className="absolute right-0 top-full mt-2 w-72 bg-white rounded-2xl border border-black/10 shadow-[0_18px_44px_rgba(0,0,0,0.14)] p-4 z-50 space-y-3.5">
+              {/* Resolution */}
+              <div>
+                <div className="text-[11px] font-semibold text-[#6E717A] uppercase tracking-wider mb-2">
+                  Resolution
+                </div>
+                <div className="space-y-1.5">
+                  {resolutionOptions.map((opt) => {
+                    const active = resId === opt.id
+                    return (
+                      <button
+                        key={opt.id}
+                        onClick={() => setResId(opt.id)}
+                        className={`w-full px-3 py-2 rounded-xl border text-left flex items-center justify-between transition cursor-pointer ${
+                          active
+                            ? 'border-[#4F46E5] bg-[#EEF2FF]/80'
+                            : 'border-black/8 bg-white hover:bg-[#F7F7F8]'
+                        }`}
+                      >
+                        <div>
+                          <div
+                            className={`text-[12.5px] font-semibold ${
+                              active ? 'text-[#312E81]' : 'text-[#141517]'
+                            }`}
+                          >
+                            {opt.label}
+                          </div>
+                          <div className="text-[10.5px] text-[#6E717A]">{opt.sublabel}</div>
+                        </div>
+                        <span className="text-[11px] font-medium text-[#52555E] tabular-nums">
+                          {opt.width}×{opt.height}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              {/* Format */}
+              <div>
+                <div className="text-[11px] font-semibold text-[#6E717A] uppercase tracking-wider mb-1.5">
+                  File Format
+                </div>
+                <div className="grid grid-cols-3 gap-1 bg-[#F4F4F5] p-0.5 rounded-lg">
+                  {(
+                    [
+                      { id: 'png' as ExportFormat, label: 'PNG' },
+                      { id: 'jpeg' as ExportFormat, label: 'JPG' },
+                      { id: 'webp' as ExportFormat, label: 'WebP' },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      onClick={() => setFormat(f.id)}
+                      className={`py-1.5 rounded-md text-[11.5px] font-semibold transition cursor-pointer ${
+                        format === f.id ? 'bg-white text-[#141517] shadow-xs' : 'text-[#666972]'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                onClick={triggerDownload}
+                className="w-full py-2.5 rounded-full bg-[#141517] hover:bg-[#27292F] text-white text-[12.5px] font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download {selectedRes.label} ({format === 'jpeg' ? 'JPG' : format.toUpperCase()})
+              </button>
             </div>
           )}
         </div>
