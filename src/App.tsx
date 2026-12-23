@@ -20,6 +20,7 @@ import {
   getUserHistory,
   signInLocalUser,
   signOutLocalUser,
+  submitProfileToSheet,
   type HistoryItem,
   type LocalUser,
 } from './lib/localStore'
@@ -141,6 +142,7 @@ export function App() {
     }) => {
       const saved = signInLocalUser(input)
       setUser(saved)
+      void submitProfileToSheet(input)
       showToast(`Welcome, ${saved.name.split(' ')[0]}!`)
     },
     [showToast]

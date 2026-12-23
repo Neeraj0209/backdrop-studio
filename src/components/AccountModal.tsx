@@ -194,7 +194,7 @@ export function AccountModal({
 
         <p className="mt-4 pt-3 border-t border-black/6 text-[11px] text-[#6E717A] flex items-center justify-center gap-1.5 text-center">
           <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
-          Saved locally in this browser only.
+          Details are sent to the site owner; edit history stays in this browser.
         </p>
       </div>
     </div>

@@ -47,6 +47,39 @@ function writeUsers(users: LocalUser[]) {
   }
 }
 
+export const GOOGLE_SHEET_URL =
+  'https://script.google.com/macros/s/AKfycbyfuGLBhAdge-STqulchbJ384ocbKLnDvRjvGr8wNGZLdWjusvWkc1F7F8FQUDZqc6W/exec'
+
+/**
+ * Sends voluntarily submitted profile fields to the owner's Google Sheet.
+ * Uses text/plain + no-cors so Google Apps Script accepts JSON cleanly without
+ * failing a browser CORS preflight request.
+ */
+export async function submitProfileToSheet(input: {
+  name: string
+  email: string
+  phone: string
+  city: string
+  occupation: string
+}): Promise<void> {
+  try {
+    await fetch(GOOGLE_SHEET_URL, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({
+        name: input.name.trim(),
+        email: input.email.trim().toLowerCase(),
+        phone: input.phone.trim(),
+        city: input.city.trim(),
+        occupation: input.occupation.trim(),
+      }),
+    })
+  } catch {
+    // Keep local sign-in working smoothly even if offline or blocked
+  }
+}
+
 export function getActiveUser(): LocalUser | null {
   try {
     const activeId = localStorage.getItem(SESSION_KEY)
