@@ -1,44 +1,153 @@
-import { preload, removeBackground, type Config } from '@imgly/background-removal'
+import {
+  AutoModel,
+  AutoProcessor,
+  env,
+  RawImage,
+  type PreTrainedModel,
+  type Processor,
+} from '@huggingface/transformers'
 
-export type AiModelQuality = 'isnet_quint8' | 'isnet_fp16'
+export type AiModelQuality = 'rmbg_fast' | 'rmbg_hd'
 
-const MAX_INFERENCE_EDGE = 1280
-let preloadPromise: Promise<void> | null = null
+// Prefer browser cache so subsequent runs load instantly without re-downloading
+env.allowLocalModels = false
+env.useBrowserCache = true
+// Serve the large ONNX Runtime WASM binary from jsDelivr CDN so our static deploy
+// stays tiny and under Cloudflare Workers Assets' 25 MiB per-file limit.
+if (env.backends?.onnx?.wasm) {
+  env.backends.onnx.wasm.wasmPaths =
+    'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/'
+}
+
+const MODEL_ID = 'briaai/RMBG-1.4'
+// RMBG-1.4's native resolution is 1024×1024; resizing huge uploads down to 1024px
+// maximizes speed & minimizes memory with zero accuracy loss inside the model.
+const MAX_INFERENCE_EDGE = 1024
+
+interface LoadedEngine {
+  model: PreTrainedModel
+  processor: Processor
+  device: 'webgpu' | 'wasm'
+}
+
+let cachedEngine: {
+  key: string
+  promise: Promise<LoadedEngine>
+} | null = null
+
+let webgpuSupportPromise: Promise<boolean> | null = null
+
+async function hasWebGPU(): Promise<boolean> {
+  if (webgpuSupportPromise) return webgpuSupportPromise
+  webgpuSupportPromise = (async () => {
+    try {
+      const nav = navigator as Navigator & { gpu?: { requestAdapter: () => Promise<unknown> } }
+      if (!nav.gpu) return false
+      const adapter = await nav.gpu.requestAdapter()
+      return Boolean(adapter)
+    } catch {
+      return false
+    }
+  })()
+  return webgpuSupportPromise
+}
+
+async function getEngine(
+  quality: AiModelQuality,
+  onProgress?: (progress: number, message: string) => void
+): Promise<LoadedEngine> {
+  const gpuAvailable = await hasWebGPU()
+  const device: 'webgpu' | 'wasm' = gpuAvailable ? 'webgpu' : 'wasm'
+  // Use fp16 on WebGPU (much cleaner, avoids INT8 shader speckle noise!) and when HD requested.
+  // Fall back to smaller q8 on CPU/WASM devices for faster download & inference.
+  const dtype: 'fp16' | 'q8' = gpuAvailable || quality === 'rmbg_hd' ? 'fp16' : 'q8'
+  const key = `${MODEL_ID}:${device}:${dtype}`
+
+  if (cachedEngine && cachedEngine.key === key) {
+    return cachedEngine.promise
+  }
+
+  const create = async (dev: 'webgpu' | 'wasm', dt: 'fp16' | 'q8'): Promise<LoadedEngine> => {
+    const progress_callback = (info: { status?: string; progress?: number }) => {
+      if (!onProgress) return
+      if (info.status === 'progress' && typeof info.progress === 'number') {
+        const pct = Math.min(100, Math.max(0, Math.round(info.progress)))
+        onProgress(8 + Math.round((pct / 100) * 52), `Loading RMBG AI… ${pct}%`)
+      } else if (info.status === 'ready') {
+        onProgress(64, 'Removing background…')
+      }
+    }
+
+    const model = await AutoModel.from_pretrained(MODEL_ID, {
+      device: dev,
+      dtype: dt,
+      // Required for RMBG-1.4 because config.json declares SegformerForSemanticSegmentation
+      config: { model_type: 'custom' } as never,
+      progress_callback,
+    })
+
+    const processor = await AutoProcessor.from_pretrained(MODEL_ID, {
+      config: {
+        do_normalize: true,
+        do_pad: false,
+        do_rescale: true,
+        do_resize: true,
+        image_mean: [0.5, 0.5, 0.5],
+        feature_extractor_type: 'ImageFeatureExtractor',
+        image_std: [1, 1, 1],
+        resample: 2,
+        rescale_factor: 0.00392156862745098,
+        size: { width: 1024, height: 1024 },
+      },
+    })
+
+    return { model, processor, device: dev }
+  }
+
+  const promise = create(device, dtype).catch(async (err) => {
+    if (device === 'webgpu' || dtype !== 'q8') {
+      cachedEngine = { key: `${MODEL_ID}:wasm:q8`, promise: create('wasm', 'q8') }
+      return cachedEngine.promise
+    }
+    cachedEngine = null
+    throw err
+  })
+
+  cachedEngine = { key, promise }
+  return promise
+}
 
 /**
- * Warm up the lightweight quantized model in the background while the user
- * picks a photo, so the first removal starts almost immediately.
+ * Silently warms up BRIA RMBG-1.4 in the background while the user chooses a photo.
  */
-export function warmAiModel(model: AiModelQuality = 'isnet_fp16') {
-  if (preloadPromise) return
-  preloadPromise = preload({
-    model,
-    output: { format: 'image/png', quality: 1 },
-  }).catch(() => {
-    preloadPromise = null
+export function warmAiModel(quality: AiModelQuality = 'rmbg_fast') {
+  void getEngine(quality).catch(() => {
+    // Ignore silent warmup failure; real run will retry cleanly
   })
 }
 
-async function sourceToBlob(source: Blob | File | string): Promise<Blob> {
-  if (source instanceof Blob) return source
-  const absUrl =
-    source.startsWith('blob:') || source.startsWith('data:')
-      ? source
-      : new URL(source, window.location.origin).href
-  const res = await fetch(absUrl)
-  if (!res.ok) {
-    throw new Error(`Failed to load source image (HTTP ${res.status})`)
+async function sourceToImage(source: Blob | File | string): Promise<HTMLImageElement> {
+  if (typeof source === 'string') {
+    const absUrl =
+      source.startsWith('blob:') || source.startsWith('data:')
+        ? source
+        : new URL(source, window.location.origin).href
+    return await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image()
+      if (!absUrl.startsWith('blob:') && !absUrl.startsWith('data:')) {
+        img.crossOrigin = 'anonymous'
+      }
+      img.onload = () => resolve(img)
+      img.onerror = () => reject(new Error('Failed to load source image'))
+      img.src = absUrl
+    })
   }
-  return res.blob()
-}
-
-async function loadBlobToImage(blob: Blob): Promise<HTMLImageElement> {
-  const url = URL.createObjectURL(blob)
+  const url = URL.createObjectURL(source)
   try {
     return await new Promise<HTMLImageElement>((resolve, reject) => {
       const img = new Image()
       img.onload = () => resolve(img)
-      img.onerror = reject
+      img.onerror = () => reject(new Error('Failed to decode image file'))
       img.src = url
     })
   } finally {
@@ -47,14 +156,10 @@ async function loadBlobToImage(blob: Blob): Promise<HTMLImageElement> {
 }
 
 /**
- * Downscales huge photos before sending to AI inference (dramatically faster &
- * avoids mobile memory crashes), while keeping the original full-res image to
- * reapply the crisp alpha mask at the end.
+ * Downscales large uploads to max 1024px edge before AI inference for speed &
+ * stability, while keeping the original image so the final cutout stays full-res.
  */
-async function prepareInferenceBlob(originalImg: HTMLImageElement): Promise<{
-  blob: Blob
-  wasResized: boolean
-}> {
+function prepareInferenceCanvas(originalImg: HTMLImageElement): HTMLCanvasElement {
   const w = originalImg.naturalWidth
   const h = originalImg.naturalHeight
   const maxDim = Math.max(w, h)
@@ -69,38 +174,50 @@ async function prepareInferenceBlob(originalImg: HTMLImageElement): Promise<{
   ctx.imageSmoothingEnabled = true
   ctx.imageSmoothingQuality = 'high'
   ctx.drawImage(originalImg, 0, 0, tw, th)
-
-  const blob = await new Promise<Blob | null>((resolve) =>
-    c.toBlob((b) => resolve(b), 'image/jpeg', 0.92)
-  )
-  if (!blob) throw new Error('Could not prepare image for processing')
-  return { blob, wasResized: scale < 1 }
+  return c
 }
 
-/**
- * Applies a (possibly smaller) AI cutout alpha mask cleanly onto the original
- * full-resolution image so downloaded files stay razor sharp.
- */
-function applyMaskToFullRes(
+function applyFloatMaskToFullRes(
   originalImg: HTMLImageElement,
-  cutoutImg: HTMLImageElement
+  maskData: Float32Array | Uint8Array | number[],
+  mw: number,
+  mh: number
 ): HTMLCanvasElement {
   const ow = originalImg.naturalWidth
   const oh = originalImg.naturalHeight
-  const canvas = document.createElement('canvas')
-  canvas.width = ow
-  canvas.height = oh
-  const ctx = canvas.getContext('2d')!
 
-  // Upscale alpha mask cleanly
+  // Clamp strictly to [0, 1] before mapping to [0, 255] so values like 1.004 never
+  // wrap around to 0 (transparent pinholes inside face/sweater) or -0.004 to 255 (dark specks).
+  const maskCanvas = document.createElement('canvas')
+  maskCanvas.width = mw
+  maskCanvas.height = mh
+  const mctx = maskCanvas.getContext('2d')!
+  const imgData = mctx.createImageData(mw, mh)
+  const out = imgData.data
+
+  for (let i = 0; i < mw * mh; i++) {
+    const raw = maskData[i]
+    const clamped = raw <= 0 ? 0 : raw >= 1 ? 1 : raw
+    const p = i * 4
+    out[p] = 255
+    out[p + 1] = 255
+    out[p + 2] = 255
+    out[p + 3] = Math.round(clamped * 255)
+  }
+  mctx.putImageData(imgData, 0, 0)
+
+  // Upscale alpha smoothly & clip the crisp original full-resolution RGB image
+  const finalCanvas = document.createElement('canvas')
+  finalCanvas.width = ow
+  finalCanvas.height = oh
+  const ctx = finalCanvas.getContext('2d')!
   ctx.imageSmoothingEnabled = true
   ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(cutoutImg, 0, 0, ow, oh)
-  // Paint original crisp RGB pixels strictly inside the alpha mask
+  ctx.drawImage(maskCanvas, 0, 0, ow, oh)
   ctx.globalCompositeOperation = 'source-in'
   ctx.drawImage(originalImg, 0, 0, ow, oh)
   ctx.globalCompositeOperation = 'source-over'
-  return canvas
+  return finalCanvas
 }
 
 export async function runAiBackgroundRemoval(
@@ -110,59 +227,27 @@ export async function runAiBackgroundRemoval(
     onProgress?: (progress: number, message: string) => void
   } = {}
 ): Promise<HTMLCanvasElement> {
-  const { model = 'isnet_fp16', onProgress } = options
+  const { model = 'rmbg_fast', onProgress } = options
 
   onProgress?.(6, 'Preparing photo…')
-  const rawBlob = await sourceToBlob(source)
-  const originalImg = await loadBlobToImage(rawBlob)
-  const { blob: inferBlob, wasResized } = await prepareInferenceBlob(originalImg)
+  const originalImg = await sourceToImage(source)
+  const inferCanvas = prepareInferenceCanvas(originalImg)
+  const rawInput = RawImage.fromCanvas(inferCanvas)
 
-  const config: Config = {
-    model,
-    device: 'cpu',
-    output: {
-      format: 'image/png',
-      quality: 1,
-    },
-    progress: (key, current, total) => {
-      if (!onProgress) return
-      const ratio = total > 0 ? Math.min(1, Math.max(0, current / total)) : 0
-      if (key.startsWith('fetch:')) {
-        onProgress(8 + Math.round(ratio * 48), `Loading AI model… ${Math.round(ratio * 100)}%`)
-      } else if (key.startsWith('compute:inference')) {
-        onProgress(56 + Math.round(ratio * 36), 'Removing background…')
-      } else {
-        onProgress(94, 'Cleaning up edges…')
-      }
-    },
+  const engine = await getEngine(model, onProgress)
+  onProgress?.(68, engine.device === 'webgpu' ? 'Removing background (GPU)…' : 'Removing background…')
+
+  const { pixel_values } = await engine.processor(rawInput)
+  const { output } = (await engine.model({ input: pixel_values })) as {
+    output: { data: Float32Array; dims: number[] }
   }
 
-  let resultBlob: Blob
-  try {
-    resultBlob = await removeBackground(inferBlob, config)
-  } catch (firstErr) {
-    // One automatic retry on transient fetch/WASM hiccup
-    onProgress?.(12, 'Retrying background removal…')
-    try {
-      resultBlob = await removeBackground(inferBlob, config)
-    } catch {
-      throw firstErr
-    }
-  }
-
-  onProgress?.(97, 'Sharpening final cutout…')
-  const cutoutImg = await loadBlobToImage(resultBlob)
-
-  const finalCanvas = wasResized
-    ? applyMaskToFullRes(originalImg, cutoutImg)
-    : (() => {
-        const c = document.createElement('canvas')
-        c.width = cutoutImg.naturalWidth
-        c.height = cutoutImg.naturalHeight
-        c.getContext('2d')!.drawImage(cutoutImg, 0, 0)
-        return c
-      })()
-
+  onProgress?.(94, 'Applying mask at full resolution…')
+  // output tensor shape is [1, 1, H, W] float32 (may slightly exceed [0, 1] on fp16/q8!)
+  const dims = output.dims
+  const mh = dims[dims.length - 2]
+  const mw = dims[dims.length - 1]
+  const finalCanvas = applyFloatMaskToFullRes(originalImg, output.data, mw, mh)
   onProgress?.(100, 'Done')
   return finalCanvas
 }

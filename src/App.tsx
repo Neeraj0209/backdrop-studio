@@ -74,7 +74,7 @@ export function App() {
   const [rawCutoutCanvas, setRawCutoutCanvas] = useState<HTMLCanvasElement | null>(null)
   const [cutoutCanvas, setCutoutCanvas] = useState<HTMLCanvasElement | null>(null)
   const [cutoutVersion, setCutoutVersion] = useState(0)
-  const [cleanupStrength, setCleanupStrength] = useState(48)
+  const [cleanupStrength, setCleanupStrength] = useState(28)
 
   const [removalStatus, setRemovalStatus] = useState<RemovalStatus>({
     state: 'idle',
@@ -114,10 +114,10 @@ export function App() {
   }, [])
 
   useEffect(() => {
-    // Preload balanced HD AI model (isnet_fp16) in the background
+    // Preload BRIA RMBG-1.4 (fast q8) silently in the background
     const timer = window.setTimeout(() => {
-      warmAiModel('isnet_fp16')
-    }, 450)
+      warmAiModel('rmbg_fast')
+    }, 350)
     return () => {
       window.clearTimeout(timer)
       if (sourceObjectUrlRef.current) URL.revokeObjectURL(sourceObjectUrlRef.current)
@@ -190,7 +190,7 @@ export function App() {
   }, [user, showToast])
 
   const runRemoval = useCallback(
-    async (targetUrl: string, model: AiModelQuality = 'isnet_fp16') => {
+    async (targetUrl: string, model: AiModelQuality = 'rmbg_fast') => {
       const runId = ++activeRunRef.current
       setRemovalStatus({ state: 'loading', progress: 6, message: 'Preparing photo…' })
       try {
@@ -202,8 +202,8 @@ export function App() {
           },
         })
         if (activeRunRef.current !== runId) return
-        // Balanced cleanup: removes ghost haze while preserving hair & layered edges
-        const defaultStrength = 48
+        // RMBG-1.4 produces clean alpha masks; apply gentle ghost & defringe polish
+        const defaultStrength = 28
         const cleaned = applyMaskCleanup(rawCanvas, {
           cleanupStrength: defaultStrength,
           defringe: true,
@@ -242,7 +242,7 @@ export function App() {
       setRawCutoutCanvas(null)
       setCutoutCanvas(imageToCanvas(img))
       setCutoutVersion((v) => v + 1)
-      setCleanupStrength(48)
+      setCleanupStrength(28)
       setTransform(DEFAULT_TRANSFORM)
       setShadow(DEFAULT_SHADOW)
       setAspectRatio('original')
@@ -614,7 +614,7 @@ export function App() {
           canUndo={undoStack.length > 0}
           onUndo={handleUndo}
           onResetCutout={handleResetCutout}
-          onRerunHq={() => sourceUrl && runRemoval(sourceUrl, 'isnet_fp16')}
+          onRerunHq={() => sourceUrl && runRemoval(sourceUrl, 'rmbg_hd')}
           isRemoving={removalStatus.state === 'loading'}
           cleanupStrength={cleanupStrength}
           onCleanupStrengthChange={handleCleanupStrengthChange}

@@ -52,33 +52,46 @@ export function applyMaskCleanup(
     }
   }
 
-  // Step 2: Light edge defringe (removes isolated 1px translucent halo specs & weak fringe)
-  if (defringe && w > 4 && h > 4) {
-    const alphaCopy = new Uint8Array(w * h)
+  // Step 2: Salt-and-pepper pinhole fill + stray speck removal (removes isolated
+  // 1-2px holes inside faces/sweaters and isolated dark background flecks near hair)
+  if (w > 6 && h > 6) {
+    const passA = new Uint8Array(w * h)
     for (let p = 0; p < w * h; p++) {
-      alphaCopy[p] = data[p * 4 + 3]
+      passA[p] = data[p * 4 + 3]
     }
-    for (let y = 1; y < h - 1; y++) {
+    // 5×5 neighborhood fill kills 1-3px pinholes & stray speckles without softening real edges
+    const radius = 2
+    for (let y = radius; y < h - radius; y++) {
       const row = y * w
-      for (let x = 1; x < w - 1; x++) {
+      for (let x = radius; x < w - radius; x++) {
         const p = row + x
-        const a = alphaCopy[p]
-        if (a > 0 && a < 210) {
-          // Count solid neighbors in 3x3
-          let solid = 0
-          for (let dy = -1; dy <= 1; dy++) {
-            const nr = (y + dy) * w
-            for (let dx = -1; dx <= 1; dx++) {
-              if (alphaCopy[nr + x + dx] > 180) solid++
-            }
+        const a = passA[p]
+        let solid = 0
+        let empty = 0
+        let sum = 0
+        let count = 0
+        for (let dy = -radius; dy <= radius; dy++) {
+          const nr = (y + dy) * w
+          for (let dx = -radius; dx <= radius; dx++) {
+            if (dx === 0 && dy === 0) continue
+            const na = passA[nr + x + dx]
+            if (na > 200) solid++
+            else if (na < 40) empty++
+            sum += na
+            count++
           }
-          if (solid === 0) {
-            // Isolated semi-transparent speck
-            data[p * 4 + 3] = 0
-          } else if (solid < 3) {
-            // Faint outer fringe — soften slightly inward
-            data[p * 4 + 3] = Math.round(a * 0.55)
-          }
+        }
+        // Pinhole inside confident foreground (e.g., face/neck/sweater)
+        if (a < 220 && solid >= 16) {
+          data[p * 4 + 3] = 255
+        }
+        // Isolated stray fleck floating in empty background
+        else if (a > 0 && empty >= 18) {
+          data[p * 4 + 3] = 0
+        }
+        // Soften tiny edge anomalies during defringe
+        else if (defringe && a > 0 && a < 210 && solid < 5) {
+          data[p * 4 + 3] = Math.round(Math.min(a, (sum / count) * 0.85))
         }
       }
     }
