@@ -126,7 +126,16 @@ export function warmAiModel(quality: AiModelQuality = 'rmbg_fast') {
   })
 }
 
-async function sourceToImage(source: Blob | File | string): Promise<HTMLImageElement> {
+async function sourceToImage(
+  source: HTMLImageElement | Blob | File | string
+): Promise<HTMLImageElement> {
+  if (source instanceof HTMLImageElement) {
+    if (source.complete && source.naturalWidth > 0) return source
+    return await new Promise<HTMLImageElement>((resolve, reject) => {
+      source.onload = () => resolve(source)
+      source.onerror = () => reject(new Error('Failed to decode source image'))
+    })
+  }
   if (typeof source === 'string') {
     const absUrl =
       source.startsWith('blob:') || source.startsWith('data:')
@@ -221,7 +230,7 @@ function applyFloatMaskToFullRes(
 }
 
 export async function runAiBackgroundRemoval(
-  source: Blob | File | string,
+  source: HTMLImageElement | Blob | File | string,
   options: {
     model?: AiModelQuality
     onProgress?: (progress: number, message: string) => void

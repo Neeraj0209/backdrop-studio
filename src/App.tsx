@@ -190,11 +190,11 @@ export function App() {
   }, [user, showToast])
 
   const runRemoval = useCallback(
-    async (targetUrl: string, model: AiModelQuality = 'rmbg_fast') => {
+    async (targetSource: HTMLImageElement | string, model: AiModelQuality = 'rmbg_fast') => {
       const runId = ++activeRunRef.current
       setRemovalStatus({ state: 'loading', progress: 6, message: 'Preparing photo…' })
       try {
-        const rawCanvas = await runAiBackgroundRemoval(targetUrl, {
+        const rawCanvas = await runAiBackgroundRemoval(targetSource, {
           model,
           onProgress: (progress, message) => {
             if (activeRunRef.current !== runId) return
@@ -235,7 +235,13 @@ export function App() {
       }
       if (isObjectUrl) sourceObjectUrlRef.current = url
 
-      const img = await loadImage(url)
+      let img: HTMLImageElement
+      try {
+        img = await loadImage(url)
+      } catch {
+        showToast('Could not read that image. Try a JPG, PNG, or WebP file.')
+        return
+      }
       setSourceUrl(url)
       setSourceName(name)
       setOriginalImg(img)
@@ -251,7 +257,7 @@ export function App() {
       setUndoStack([])
       setBg(DEFAULT_BG)
 
-      await runRemoval(url)
+      await runRemoval(img)
     },
     [runRemoval]
   )
@@ -591,7 +597,9 @@ export function App() {
           removalStatus={removalStatus}
           onCommitBrushStroke={handleCommitBrushStroke}
           onBrushDraw={() => setCutoutVersion((v) => v + 1)}
-          onErrorRetry={() => sourceUrl && runRemoval(sourceUrl)}
+          onErrorRetry={() =>
+            (originalImg || sourceUrl) && runRemoval(originalImg || sourceUrl!)
+          }
           onQuickColorKey={handleRunColorKey}
         />
 
@@ -614,7 +622,9 @@ export function App() {
           canUndo={undoStack.length > 0}
           onUndo={handleUndo}
           onResetCutout={handleResetCutout}
-          onRerunHq={() => sourceUrl && runRemoval(sourceUrl, 'rmbg_hd')}
+          onRerunHq={() =>
+            (originalImg || sourceUrl) && runRemoval(originalImg || sourceUrl!, 'rmbg_hd')
+          }
           isRemoving={removalStatus.state === 'loading'}
           cleanupStrength={cleanupStrength}
           onCleanupStrengthChange={handleCleanupStrengthChange}
