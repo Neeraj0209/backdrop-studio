@@ -194,7 +194,7 @@ export function App() {
       const runId = ++activeRunRef.current
       setRemovalStatus({ state: 'loading', progress: 6, message: 'Preparing photo…' })
       try {
-        const rawCanvas = await runAiBackgroundRemoval(targetSource, {
+        const { canvas: rawCanvas, usedCloud } = await runAiBackgroundRemoval(targetSource, {
           model,
           onProgress: (progress, message) => {
             if (activeRunRef.current !== runId) return
@@ -202,13 +202,18 @@ export function App() {
           },
         })
         if (activeRunRef.current !== runId) return
-        // RMBG-1.4 produces clean alpha masks; apply gentle ghost & defringe polish
-        const defaultStrength = 28
-        const cleaned = applyMaskCleanup(rawCanvas, {
-          cleanupStrength: defaultStrength,
-          defringe: true,
-        })
-        const { canvas: mainCleaned } = keepMainSubjectOnly(cleaned, 0.14)
+        // Cloud AI (RMBG-2.0 / remove.bg) already outputs studio-grade alpha matting;
+        // local RMBG-1.4 gets gentle ghost & pinhole cleanup.
+        const defaultStrength = usedCloud ? 0 : 28
+        const cleaned = usedCloud
+          ? rawCanvas
+          : applyMaskCleanup(rawCanvas, {
+              cleanupStrength: defaultStrength,
+              defringe: true,
+            })
+        const { canvas: mainCleaned } = usedCloud
+          ? { canvas: cleaned }
+          : keepMainSubjectOnly(cleaned, 0.14)
         setRawCutoutCanvas(rawCanvas)
         setCleanupStrength(defaultStrength)
         setCutoutCanvas(mainCleaned)

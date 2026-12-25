@@ -94,6 +94,62 @@ const MODEL_ID = 'briaai/RMBG-1.4'
 // RMBG-1.4's native resolution is 1024×1024; resizing huge uploads down to 1024px
 // maximizes speed & minimizes memory with zero accuracy loss inside the model.
 const MAX_INFERENCE_EDGE = 1024
+const MAX_CLOUD_EDGE = 2048
+
+let cloudCapPromise: Promise<boolean> | null = null
+
+async function isCloudAvailable(): Promise<boolean> {
+  if (!cloudCapPromise) {
+    cloudCapPromise = (async () => {
+      try {
+        const res = await nativeFetch('/api/capabilities')
+        const ct = res.headers.get('content-type') || ''
+        if (!res.ok || !ct.includes('json')) return false
+        const data = (await res.json()) as { cloudAvailable?: boolean }
+        return Boolean(data.cloudAvailable)
+      } catch {
+        return false
+      }
+    })()
+  }
+  return cloudCapPromise
+}
+
+async function runCloudRemoval(originalImg: HTMLImageElement): Promise<HTMLCanvasElement> {
+  const w = originalImg.naturalWidth
+  const h = originalImg.naturalHeight
+  const maxDim = Math.max(w, h)
+  const scale = maxDim > MAX_CLOUD_EDGE ? MAX_CLOUD_EDGE / maxDim : 1
+  const tw = Math.max(1, Math.round(w * scale))
+  const th = Math.max(1, Math.round(h * scale))
+
+  const c = document.createElement('canvas')
+  c.width = tw
+  c.height = th
+  const ctx = c.getContext('2d')!
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(originalImg, 0, 0, tw, th)
+
+  // Send compact JPEG data URL (< 1.5MB) to Worker -> fal.ai / remove.bg
+  const imageDataUrl = c.toDataURL('image/jpeg', 0.92)
+  const res = await nativeFetch('/api/remove-bg', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ imageDataUrl }),
+  })
+  if (!res.ok) {
+    throw new Error(`Cloud AI failed (${res.status})`)
+  }
+  const blob = await res.blob()
+  const cutoutImg = await sourceToImage(blob)
+
+  const out = document.createElement('canvas')
+  out.width = cutoutImg.naturalWidth
+  out.height = cutoutImg.naturalHeight
+  out.getContext('2d')!.drawImage(cutoutImg, 0, 0)
+  return out
+}
 
 interface LoadedEngine {
   model: PreTrainedModel
@@ -312,11 +368,25 @@ export async function runAiBackgroundRemoval(
     model?: AiModelQuality
     onProgress?: (progress: number, message: string) => void
   } = {}
-): Promise<HTMLCanvasElement> {
+): Promise<{ canvas: HTMLCanvasElement; usedCloud: boolean }> {
   const { model = 'rmbg_fast', onProgress } = options
 
   onProgress?.(6, 'Preparing photo…')
   const originalImg = await sourceToImage(source)
+
+  // Fast Cloud GPU path (1-2s, RMBG-2.0 / remove.bg) when configured on Cloudflare Worker
+  if (await isCloudAvailable()) {
+    try {
+      onProgress?.(35, 'Removing background (Pro Cloud AI)…')
+      const cloudCanvas = await runCloudRemoval(originalImg)
+      onProgress?.(100, 'Done')
+      return { canvas: cloudCanvas, usedCloud: true }
+    } catch {
+      // Seamless fallback to local browser RMBG-1.4 if cloud quota/network fails
+      onProgress?.(12, 'Switching to local AI…')
+    }
+  }
+
   const inferCanvas = prepareInferenceCanvas(originalImg)
   const rawInput = RawImage.fromCanvas(inferCanvas)
 
@@ -345,7 +415,7 @@ export async function runAiBackgroundRemoval(
   const mw = dims[dims.length - 1]
   const finalCanvas = applyFloatMaskToFullRes(originalImg, output.data, mw, mh)
   onProgress?.(100, 'Done')
-  return finalCanvas
+  return { canvas: finalCanvas, usedCloud: false }
 }
 
 /**
