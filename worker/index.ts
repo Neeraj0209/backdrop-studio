@@ -38,6 +38,7 @@ async function proxyUpstream(request: Request, targetUrl: string, cacheTtlSecond
   outHeaders.set('Access-Control-Allow-Origin', '*')
   outHeaders.set('Access-Control-Expose-Headers', '*')
   outHeaders.set('Cross-Origin-Resource-Policy', 'cross-origin')
+  outHeaders.set('X-BG-Proxy', '1')
   if (upstream.ok) {
     outHeaders.set('Cache-Control', `public, max-age=${cacheTtlSeconds}`)
   }

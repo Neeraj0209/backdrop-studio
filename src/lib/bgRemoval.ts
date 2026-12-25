@@ -51,8 +51,13 @@ async function configureModelOrigin(): Promise<void> {
         const res = await fetch('/hf/briaai/RMBG-1.4/resolve/main/config.json', {
           method: 'GET',
         })
+        if (!res.ok) return false
+        if (res.headers.get('X-BG-Proxy') === '1') return true
+        // Hugging Face serves config.json as text/plain; verify JSON body rather than content-type
         const ct = res.headers.get('content-type') || ''
-        return res.ok && ct.includes('json')
+        if (ct.includes('html')) return false
+        const text = await res.text()
+        return text.trim().startsWith('{')
       } catch {
         return false
       }
