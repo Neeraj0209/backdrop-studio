@@ -12,15 +12,51 @@ export type AiModelQuality = 'rmbg_fast' | 'rmbg_hd'
 // Prefer browser cache so subsequent runs load instantly without re-downloading
 env.allowLocalModels = false
 env.useBrowserCache = true
-// Serve the large ONNX Runtime WASM binary from jsDelivr CDN so our static deploy
-// stays tiny and under Cloudflare Workers Assets' 25 MiB per-file limit.
-if (env.backends?.onnx?.wasm) {
-  env.backends.onnx.wasm.wasmPaths =
-    'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/'
-  // Disable multi-threaded worker pool when page is not cross-origin isolated
-  // so Safari/mobile/all browsers run smoothly without COEP headers.
-  if (typeof globalThis.crossOriginIsolated !== 'boolean' || !globalThis.crossOriginIsolated) {
-    env.backends.onnx.wasm.numThreads = 1
+
+let proxyProbePromise: Promise<boolean> | null = null
+
+/**
+ * Checks if our same-origin Cloudflare Worker proxy (/hf/* and /ort/*) is active.
+ * When live on Cloudflare, routing model + WASM fetches through the Worker avoids
+ * cross-origin redirects and ISP blocks on huggingface.co / jsdelivr.
+ */
+async function configureModelOrigin(): Promise<void> {
+  if (!proxyProbePromise) {
+    proxyProbePromise = (async () => {
+      try {
+        const res = await fetch('/hf/briaai/RMBG-1.4/resolve/main/config.json', {
+          method: 'GET',
+        })
+        const ct = res.headers.get('content-type') || ''
+        return res.ok && ct.includes('json')
+      } catch {
+        return false
+      }
+    })()
+  }
+
+  const hasProxy = await proxyProbePromise
+  if (hasProxy) {
+    const origin = window.location.origin
+    env.remoteHost = `${origin}/hf/`
+    const wasmEnv = env.backends?.onnx?.wasm
+    if (wasmEnv && typeof wasmEnv.wasmPaths === 'object' && wasmEnv.wasmPaths) {
+      const mjs = String(wasmEnv.wasmPaths.mjs || '')
+      const usePlain = mjs && !mjs.includes('.asyncify')
+      const suffix = usePlain ? '' : '.asyncify'
+      wasmEnv.wasmPaths = {
+        mjs: `${origin}/ort/ort-wasm-simd-threaded${suffix}.mjs`,
+        wasm: `${origin}/ort/ort-wasm-simd-threaded${suffix}.wasm`,
+      }
+    }
+  } else {
+    env.remoteHost = 'https://huggingface.co/'
+  }
+
+  if (env.backends?.onnx?.wasm) {
+    if (typeof globalThis.crossOriginIsolated !== 'boolean' || !globalThis.crossOriginIsolated) {
+      env.backends.onnx.wasm.numThreads = 1
+    }
   }
 }
 
@@ -61,6 +97,7 @@ async function getEngine(
   quality: AiModelQuality,
   onProgress?: (progress: number, message: string) => void
 ): Promise<LoadedEngine> {
+  await configureModelOrigin()
   const gpuAvailable = await hasWebGPU()
   const device: 'webgpu' | 'wasm' = gpuAvailable ? 'webgpu' : 'wasm'
   // Use fp16 on WebGPU (much cleaner, avoids INT8 shader speckle noise!) and when HD requested.
@@ -253,7 +290,15 @@ export async function runAiBackgroundRemoval(
   const inferCanvas = prepareInferenceCanvas(originalImg)
   const rawInput = RawImage.fromCanvas(inferCanvas)
 
-  const engine = await getEngine(model, onProgress)
+  const engine = await getEngine(model, onProgress).catch((err) => {
+    const rawMsg = err instanceof Error ? err.message : String(err)
+    if (rawMsg.toLowerCase().includes('fetch')) {
+      throw new Error(
+        'Network blocked while downloading AI model. Please refresh, check internet, or click Quick Remove.'
+      )
+    }
+    throw err
+  })
   onProgress?.(68, engine.device === 'webgpu' ? 'Removing background (GPU)…' : 'Removing background…')
 
   const { pixel_values } = await engine.processor(rawInput)
