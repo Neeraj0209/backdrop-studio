@@ -17,6 +17,11 @@ env.useBrowserCache = true
 if (env.backends?.onnx?.wasm) {
   env.backends.onnx.wasm.wasmPaths =
     'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist/'
+  // Disable multi-threaded worker pool when page is not cross-origin isolated
+  // so Safari/mobile/all browsers run smoothly without COEP headers.
+  if (typeof globalThis.crossOriginIsolated !== 'boolean' || !globalThis.crossOriginIsolated) {
+    env.backends.onnx.wasm.numThreads = 1
+  }
 }
 
 const MODEL_ID = 'briaai/RMBG-1.4'
@@ -106,8 +111,13 @@ async function getEngine(
 
   const promise = create(device, dtype).catch(async (err) => {
     if (device === 'webgpu' || dtype !== 'q8') {
-      cachedEngine = { key: `${MODEL_ID}:wasm:q8`, promise: create('wasm', 'q8') }
-      return cachedEngine.promise
+      try {
+        const fallback = await create('wasm', 'q8')
+        cachedEngine = { key: `${MODEL_ID}:wasm:q8`, promise: Promise.resolve(fallback) }
+        return fallback
+      } catch {
+        // Fall through to clear cache so user retry works cleanly
+      }
     }
     cachedEngine = null
     throw err
