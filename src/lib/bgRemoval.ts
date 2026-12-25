@@ -14,6 +14,30 @@ env.allowLocalModels = false
 env.useBrowserCache = true
 
 let proxyProbePromise: Promise<boolean> | null = null
+let proxyIsActive = false
+let lastFetchFailure = ''
+
+// Track exact failing remote URL/status inside Transformers.js for clear diagnostics
+const nativeFetch = globalThis.fetch.bind(globalThis)
+env.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const urlStr =
+    typeof input === 'string'
+      ? input
+      : input instanceof URL
+      ? input.href
+      : input.url
+  try {
+    const res = await nativeFetch(input, init)
+    if (!res.ok && res.status !== 206) {
+      lastFetchFailure = `HTTP ${res.status} at ${urlStr}`
+    }
+    return res
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    lastFetchFailure = `${msg} (${urlStr})`
+    throw err
+  }
+}
 
 /**
  * Checks if our same-origin Cloudflare Worker proxy (/hf/* and /ort/*) is active.
@@ -36,6 +60,7 @@ async function configureModelOrigin(): Promise<void> {
   }
 
   const hasProxy = await proxyProbePromise
+  proxyIsActive = hasProxy
   if (hasProxy) {
     const origin = window.location.origin
     env.remoteHost = `${origin}/hf/`
@@ -290,11 +315,13 @@ export async function runAiBackgroundRemoval(
   const inferCanvas = prepareInferenceCanvas(originalImg)
   const rawInput = RawImage.fromCanvas(inferCanvas)
 
+  lastFetchFailure = ''
   const engine = await getEngine(model, onProgress).catch((err) => {
     const rawMsg = err instanceof Error ? err.message : String(err)
-    if (rawMsg.toLowerCase().includes('fetch')) {
+    if (rawMsg.toLowerCase().includes('fetch') || lastFetchFailure) {
+      const detail = lastFetchFailure || rawMsg
       throw new Error(
-        'Network blocked while downloading AI model. Please refresh, check internet, or click Quick Remove.'
+        `Model fetch failed [proxy=${proxyIsActive ? 'on' : 'off'}]: ${detail}`
       )
     }
     throw err
