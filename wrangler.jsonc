@@ -1,6 +1,6 @@
 {
   "$schema": "https://unpkg.com/wrangler@latest/config-schema.json",
-  "name": "backdrop-studio",
+  "name": "removebg-studio",
   "main": "worker/index.ts",
   "compatibility_date": "2025-05-01",
   "assets": {
